@@ -2,15 +2,19 @@
 
 Research compiled on 2026-03-29.
 
-## OpenCode (now Crush)
+## OpenCode
 
-**Repository:** [github.com/opencode-ai/opencode](https://github.com/opencode-ai/opencode) (archived, renamed to [Crush](https://github.com/charmbracelet/crush) by Charm team, ~22K stars)
+**Repository:** [github.com/anomalyco/opencode](https://github.com/anomalyco/opencode) (~132K stars, TypeScript, MIT license)
+**By:** Anomaly (the team behind terminal.shop)
+**Status:** Actively developed (6,170+ open issues as of March 2026)
 
-**Also:** [github.com/anomalyco/opencode](https://github.com/anomalyco/opencode) (~95K+ stars, Go-based TUI)
+OpenCode is an open-source AI coding agent built for the terminal. It features a client/server architecture, two built-in agents ("build" for full-access development, "plan" for read-only analysis), desktop apps, and IDE extensions for VS Code, Cursor, Zed, Windsurf, and VSCodium.
 
-**Yes, fully supports self-hosted models.** Supports 75+ LLM providers and is provider-agnostic.
+**Yes, fully supports self-hosted models.** Supports 75+ LLM providers and is provider-agnostic. Works with any inference server exposing an OpenAI-compatible `/v1` endpoint.
 
 ### Self-Hosted Configuration
+
+Config file locations: `~/.config/opencode/opencode.json` (global) or `opencode.json` (project root).
 
 Set `LOCAL_ENDPOINT` environment variable or configure in `opencode.json`:
 
@@ -22,32 +26,44 @@ Or use the `@ai-sdk/openai-compatible` adapter in config:
 
 ```json
 {
-  "providers": {
-    "local": {
-      "baseURL": "http://localhost:11434/v1"
-    }
-  },
-  "agents": {
-    "coder": {
-      "model": "local.granite-3.3-2b-instruct@q8_0",
-      "reasoningEffort": "high"
+  "$schema": "https://opencode.ai/config.json",
+  "model": "ollama/qwen3:8b-16k",
+  "provider": {
+    "ollama": {
+      "npm": "@ai-sdk/openai-compatible",
+      "name": "Ollama (local)",
+      "options": {
+        "baseURL": "http://localhost:11434/v1"
+      },
+      "models": {
+        "qwen3:8b-16k": {
+          "name": "Qwen3 8B (16k context)",
+          "tools": true
+        }
+      }
     }
   }
 }
 ```
 
 ### Supported Backends
-- **Ollama** (recommended models: qwen3:8b, qwen3:14b, glm-4.7, qwen3-coder)
+- **Ollama** (confirmed working: Qwen3 family — 8b, 4b, 30b, 480b)
 - **vLLM** (model key must match vLLM's model ID exactly)
 - **LM Studio** (baseURL: `http://127.0.0.1:1234/v1`)
+- **Docker Model Runner (DMR)**
 - **Any OpenAI-compatible API** (llama.cpp, text-generation-webui, etc.)
 
 ### Cloud Providers Also Supported
-OpenAI, Anthropic, Google Gemini, GitHub Copilot, AWS Bedrock, Groq, Azure OpenAI, Google Vertex AI, OpenRouter
+OpenAI, Anthropic, Google Gemini, xAI (Grok), AWS Bedrock, Groq, Azure OpenAI, Google Vertex AI, OpenRouter, Vercel AI Gateway, Cloudflare AI Gateway
 
 ### Important Notes
-- Ollama defaults to 4096-token context window — must manually increase to at least 64K
-- Config file locations: `$HOME/.opencode.json`, `$XDG_CONFIG_HOME/opencode/.opencode.json`, or `./.opencode.json` (project-local)
+- Self-hosted models **must support the OpenAI tools API format** (function/tool calling) and SSE streaming
+- Ollama defaults to 4K context even if the model supports more — must manually increase (e.g., `/set parameter num_ctx 16384` in Ollama then `/save`)
+- 32K+ token context window recommended for complex coding tasks
+- GPU acceleration strongly recommended
+- Not all models support tool calling — Mistral Nemo and Granite can analyze but cannot create files
+- Switch between configured models at runtime with the `/models` command
+- SDKs available in Python, JavaScript/TypeScript, and Go
 - Community repo for auto model syncing: [github.com/groxaxo/opencode-local-setup](https://github.com/groxaxo/opencode-local-setup)
 
 ---
@@ -132,11 +148,83 @@ OpenAI, Anthropic, Google Gemini, GitHub Copilot, AWS Bedrock, Groq, Azure OpenA
 
 ---
 
+## Inference Serving Platforms (Self-Hosted Backends)
+
+### Modular Mammoth + MAX
+
+**Website:** [modular.com/mammoth](https://www.modular.com/mammoth) | [Docs](https://docs.modular.com/mammoth/)
+**GitHub:** [github.com/modular/modular](https://github.com/modular/modular)
+
+Mammoth is a **Kubernetes-native distributed AI serving tool** by Modular (creators of Mojo and the MAX inference platform). It is not a coding CLI tool itself — it's a **self-hosted inference backend** that coding CLI tools can connect to.
+
+**Architecture:**
+- **MAX** is the underlying high-performance inference engine
+- **Mammoth** is the orchestration/scaling layer on top of MAX
+- Together they provide production-grade LLM serving with intelligent routing, disaggregated inference, and multi-model support
+
+**Key Features:**
+- **Disaggregated inference:** Separates prefill (prompt processing) and decode (token generation) into specialized nodes for optimal performance
+- **Intelligent routing:** Distributes traffic based on hardware load, GPU memory, and caching states — 2x+ improved throughput vs standard load balancing in multi-turn chat benchmarks
+- **Multi-model support:** Serve multiple models simultaneously across different hardware
+- **Hardware portability:** NVIDIA GPUs, AMD GPUs (MI300/MI325), CPUs, and Apple Silicon
+- **Vertically integrated stack:** MAX → Mojo → hardware, each layer optimized together
+
+**OpenAI-Compatible API: Yes**
+
+MAX serves models at `http://0.0.0.0:8000/v1` with OpenAI-compatible endpoints:
+- `/v1/chat/completions`
+- `/v1/batches` (batch inference)
+
+No API key required for local deployments.
+
+**Connecting Coding CLI Tools to Mammoth/MAX:**
+
+Since Mammoth/MAX exposes an OpenAI-compatible `/v1` endpoint, any coding CLI tool that supports OpenAI-compatible APIs can connect:
+
+```bash
+# Aider
+OPENAI_API_BASE=http://localhost:8000/v1 aider --model openai/<model-name>
+
+# OpenCode (opencode.json)
+# Set baseURL to http://localhost:8000/v1 in provider config
+
+# Goose
+# Configure as OpenAI-compatible provider pointing to localhost:8000
+
+# Claude Code (via proxy)
+ANTHROPIC_BASE_URL="http://localhost:8000" claude --model <model-name>
+```
+
+**How it Compares to Other Inference Backends:**
+
+| Feature | Mammoth/MAX | Ollama | vLLM |
+|---------|------------|--------|------|
+| Primary use case | Enterprise/production scale | Local development | Production serving |
+| Multi-node scaling | Yes (Kubernetes-native) | No (single machine) | Yes (distributed) |
+| Disaggregated inference | Yes | No | Experimental |
+| Intelligent routing | Yes | No | No |
+| Multi-model serving | Yes | Yes | Limited |
+| Setup complexity | Higher (Kubernetes) | Very low | Medium |
+| Hardware support | NVIDIA, AMD, CPU, Apple Silicon | NVIDIA, AMD, CPU, Apple Silicon | Primarily NVIDIA |
+| OpenAI-compatible API | Yes | Yes | Yes |
+
+**Availability:**
+- **MAX** can be installed locally for single-machine use (`max serve`)
+- **Mammoth** (distributed scaling) requires Kubernetes and is available in Modular's Dedicated Endpoint or Enterprise editions
+- Modular raised $250M in September 2025 to scale the platform
+
+**When to use Mammoth vs Ollama:**
+- Use **Ollama** for local development, single-machine inference, quick experimentation
+- Use **Mammoth/MAX** for production deployments, multi-GPU/multi-node scaling, enterprise workloads with high throughput requirements
+- Use **MAX locally** (without Mammoth) as a middle ground — better performance than Ollama for supported models on a single machine
+
+---
+
 ## Summary Table
 
 | Tool | Self-Hosted? | Ollama | vLLM | LM Studio | OpenAI-compat API | Primary Language |
 |------|-------------|--------|------|-----------|-------------------|-----------------|
-| **OpenCode/Crush** | Yes | Yes | Yes | Yes | Yes | Go |
+| **OpenCode** | Yes | Yes | Yes | Yes | Yes | TypeScript |
 | **Aider** | Yes | Yes | Yes | Yes | Yes | Python |
 | **Goose** | Yes | Yes | — | — | Yes | Rust |
 | **Codex CLI** | Yes | Yes (`--oss`) | — | — | Yes (config.toml) | TypeScript |
@@ -184,3 +272,10 @@ OpenAI, Anthropic, Google Gemini, GitHub Copilot, AWS Bedrock, Groq, Azure OpenA
 - [Qwen Code GitHub](https://github.com/QwenLM/qwen-code)
 - [Tabby GitHub](https://github.com/TabbyML/tabby)
 - [Elia GitHub](https://github.com/darrenburns/elia)
+- [Modular Mammoth Product Page](https://www.modular.com/mammoth)
+- [Modular Mammoth Docs](https://docs.modular.com/mammoth/)
+- [Introducing Mammoth Blog Post](https://www.modular.com/blog/introducing-mammoth-enterprise-scale-genai-deployments-made-simple)
+- [MAX Container / OpenAI-compatible API](https://docs.modular.com/max/container/)
+- [OpenCode GitHub (anomalyco/opencode)](https://github.com/anomalyco/opencode)
+- [OpenCode + vLLM Self-Hosted](https://cefboud.com/posts/coding-agent-self-hosted-llm-opencode-vllm/)
+- [OpenCode + Docker Model Runner](https://www.docker.com/blog/opencode-docker-model-runner-private-ai-coding/)
